@@ -24,6 +24,12 @@ the same directory as the original ROM files.
 You can optionally provide a custom extension to use in place of `trim.nds` by passing the `-e`
 flag. Ensure that the extension you provide contains no leading dot.
 
+When the OS and filesystem support it, `ndstrim` will use reflinks to save space by not copying
+redundant ROM data. This has been tested only on ZFS with block cloning enabled, but reports of
+testing the feature on other CoW filesystems are appreciated.
+
+If reflinks aren't available, `ndstrim` will perform a normal copy.
+
 ### In-place
 
 If you don't care about preserving the original ROMs, you can run:

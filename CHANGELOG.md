@@ -2,6 +2,7 @@
 
 ## Unreleased
 ### Added
+ * Reflink support with automatic traditional copy fallback, tested on ZFS with block cloning enabled.
  * Dependency on `crc` to provide slightly faster NDS verification.
  * Provide builds for AARCH64 macOS.
 

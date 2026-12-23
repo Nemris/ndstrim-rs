@@ -205,7 +205,7 @@ impl NdsFile {
         Ok(())
     }
 
-    /// Copies `self`'s data into `dest`.
+    /// Copies `self` to `dest`, using a reflink if possible, and trims the result.
     ///
     /// # Examples
     ///
@@ -220,9 +220,12 @@ impl NdsFile {
     /// ndsfile.trim_with_name(&dest)?;
     /// ```
     pub fn trim_with_name(&mut self, dest: &Path) -> Result<()> {
-        let mut out = File::create(dest)?;
         self.handle.seek(SeekFrom::Start(0))?;
-        io::copy(&mut self.handle.by_ref().take(self.trimmed_size), &mut out)?;
+
+        // Copying the whole file first lets Rust try to use reflinks.
+        let mut out = File::create(dest)?;
+        io::copy(&mut self.handle, &mut out)?;
+        out.set_len(self.trimmed_size)?;
         Ok(())
     }
 
