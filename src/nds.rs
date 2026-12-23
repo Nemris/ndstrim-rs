@@ -108,9 +108,8 @@ impl NtrTwlHeader {
     }
 }
 
-/// An NDS file.
-#[allow(clippy::module_name_repetitions)]
-pub struct NdsFile {
+/// An NDS ROM.
+pub struct Rom {
     /// A handle to the open file.
     handle: File,
     /// The file's on-disk size.
@@ -119,17 +118,17 @@ pub struct NdsFile {
     trimmed_size: u64,
 }
 
-impl NdsFile {
+impl Rom {
     /// Opens an NDS file for reading and writing.
     ///
     /// # Examples
     ///
     /// ```
     /// use std::path::PathBuf;
-    /// use nds::NdsFile;
+    /// use nds::Rom;
     ///
     /// let path = PathBuf::from("foo.nds");
-    /// let ndsfile = NdsFile::open(&path)?;
+    /// let rom = Rom::open(&path)?;
     /// ```
     pub fn open(path: &Path) -> Result<Self> {
         let mut handle = File::options().read(true).write(true).open(path)?;
@@ -193,12 +192,12 @@ impl NdsFile {
     ///
     /// ```
     /// use std::path::PathBuf;
-    /// use nds::NdsFile;
+    /// use nds::Rom;
     ///
     /// let path = PathBuf::from("foo.nds");
-    /// let ndsfile = NdsFile::open(&path)?;
+    /// let rom = Rom::open(&path)?;
     ///
-    /// ndsfile.trim()?;
+    /// rom.trim()?;
     /// ```
     pub fn trim(&mut self) -> Result<()> {
         self.handle.set_len(self.trimmed_size)?;
@@ -211,13 +210,13 @@ impl NdsFile {
     ///
     /// ```
     /// use std::path::PathBuf;
-    /// use nds::NdsFile;
+    /// use nds::Rom;
     ///
     /// let src = PathBuf::from("foo.nds");
     /// let dest = PathBuf::from("bar.nds");
-    /// let ndsfile = NdsFile::open(&src)?;
+    /// let rom = Rom::open(&src)?;
     ///
-    /// ndsfile.trim_with_name(&dest)?;
+    /// rom.trim_with_name(&dest)?;
     /// ```
     pub fn trim_with_name(&mut self, dest: &Path) -> Result<()> {
         self.handle.seek(SeekFrom::Start(0))?;

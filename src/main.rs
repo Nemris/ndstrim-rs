@@ -8,7 +8,7 @@ mod nds;
 use clap::Parser;
 
 use cli::Cli;
-use nds::NdsFile;
+use nds::Rom;
 
 fn main() {
     let cli = Cli::parse();
@@ -20,7 +20,7 @@ fn main() {
             src.with_extension(&cli.extension)
         };
 
-        let mut ndsfile = match NdsFile::open(src) {
+        let mut rom = match Rom::open(src) {
             Ok(f) => f,
             Err(e) => {
                 eprintln!("'{}': {}", src.display(), e);
@@ -30,11 +30,11 @@ fn main() {
 
         if !cli.simulate {
             if cli.inplace {
-                if let Err(e) = ndsfile.trim() {
+                if let Err(e) = rom.trim() {
                     eprintln!("'{}': {}", src.display(), e);
                     continue;
                 }
-            } else if let Err(e) = ndsfile.trim_with_name(&dest) {
+            } else if let Err(e) = rom.trim_with_name(&dest) {
                 eprintln!("'{}': {}", src.display(), e);
                 continue;
             }
@@ -43,8 +43,8 @@ fn main() {
         println!(
             "'{}': size reduced from {} to {}",
             dest.display(),
-            ndsfile.file_size(),
-            ndsfile.trimmed_size()
+            rom.file_size(),
+            rom.trimmed_size()
         );
     }
 }
