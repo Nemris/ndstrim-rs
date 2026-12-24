@@ -224,7 +224,7 @@ impl Rom {
         self.handle.seek(SeekFrom::Start(self.header.ntr_rom_size.into()))?;
 
         // An EOF here only means the ROM is already trimmed and there's no cert.
-        let mut buf = vec![0; 2];
+        let mut buf = [0; 2];
         match self.handle.read_exact(&mut buf) {
             Ok(()) => Ok(buf == RSA_MAGIC),
             Err(e) => match e.kind() {
