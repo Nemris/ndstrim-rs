@@ -62,7 +62,7 @@ impl From<PodCastError> for Error {
 }
 
 /// The header of an NDS file.
-#[derive(Copy, Clone, PartialEq, Pod, Zeroable)]
+#[derive(Debug, Copy, Clone, PartialEq, Pod, Zeroable)]
 #[repr(C)]
 struct NtrTwlHeader {
     title: [u8; 12],
@@ -84,7 +84,6 @@ struct NtrTwlHeader {
     ignored4: [u8; 3564],
 }
 
-/// An NDS ROM header.
 impl NtrTwlHeader {
     /// Loads a header from raw bytes and verifies it.
     fn from_bytes(bytes: &[u8]) -> Result<Self> {
@@ -109,13 +108,13 @@ impl NtrTwlHeader {
 }
 
 /// An NDS ROM.
+#[derive(Debug)]
 pub struct Rom {
-    /// A handle to the open file.
+    /// Header of the ROM.
+    header: NtrTwlHeader,
+
+    /// Handle to the open ROM file on disk.
     handle: File,
-    /// The file's on-disk size.
-    file_size: u64,
-    /// The size of the ROM data.
-    trimmed_size: u64,
 }
 
 impl Rom {
@@ -138,70 +137,7 @@ impl Rom {
             NtrTwlHeader::from_bytes(&buf)?
         };
 
-        let file_size = handle.metadata()?.len();
-        let trimmed_size = Self::compute_trimmed_size(&mut handle, &header)?;
-        if file_size <= trimmed_size {
-            return Err(Error::AlreadyTrimmed);
-        }
-
-        Ok(Self {
-            handle,
-            file_size,
-            trimmed_size,
-        })
-    }
-
-    /// Checks whether the ROM contains RSA magic bytes.
-    ///
-    /// This is only relevant in certain ROMs, e.g. Mario Kart, for Download Play functionality.
-    fn has_cert(handle: &mut File, offset: u64) -> io::Result<bool> {
-        let mut buf = vec![0; 2];
-        handle.seek(SeekFrom::Start(offset))?;
-        handle.read_exact(&mut buf)?;
-
-        Ok(buf == RSA_MAGIC)
-    }
-
-    /// Computes the size of the ROM contents.
-    ///
-    /// Generally, this matches the size reported in the header, unless the ROM contains a RSA
-    /// certificate.
-    /// In such a case, the size should include 0x88 more bytes to preserve Download Play.
-    fn compute_trimmed_size(handle: &mut File, header: &NtrTwlHeader) -> Result<u64> {
-        if !header.is_ntr_only() {
-            return Ok(header.ntr_twl_rom_size.into());
-        }
-
-        let mut trimsize = header.ntr_rom_size.into();
-
-        let has_cert = Self::has_cert(handle, trimsize).map_err(|e| match e.kind() {
-            // Assume the file has already been trimmed if EOF is encountered.
-            ErrorKind::UnexpectedEof => Error::AlreadyTrimmed,
-            _ => e.into(),
-        })?;
-        if has_cert {
-            trimsize += RSA_SIZE;
-        }
-
-        Ok(trimsize)
-    }
-
-    /// Trims `self` in-place. This is irreversible.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use std::path::PathBuf;
-    /// use nds::Rom;
-    ///
-    /// let path = PathBuf::from("foo.nds");
-    /// let rom = Rom::open(&path)?;
-    ///
-    /// rom.trim()?;
-    /// ```
-    pub fn trim(&mut self) -> Result<()> {
-        self.handle.set_len(self.trimmed_size)?;
-        Ok(())
+        Ok(Self { header, handle })
     }
 
     /// Copies `self` to `dest`, using a reflink if possible, and trims the result.
@@ -219,22 +155,82 @@ impl Rom {
     /// rom.trim_with_name(&dest)?;
     /// ```
     pub fn trim_with_name(&mut self, dest: &Path) -> Result<()> {
-        self.handle.seek(SeekFrom::Start(0))?;
+        if self.is_trimmed()? {
+            return Err(Error::AlreadyTrimmed);
+        }
 
         // Copying the whole file first lets Rust try to use reflinks.
+        let size = self.size()?;
+        self.handle.seek(SeekFrom::Start(0))?;
         let mut out = File::create(dest)?;
         io::copy(&mut self.handle, &mut out)?;
-        out.set_len(self.trimmed_size)?;
+        out.set_len(size)?;
         Ok(())
     }
 
-    /// Returns `self`'s on-disk file size.
-    pub fn file_size(&self) -> u64 {
-        self.file_size
+    /// Trims `self` in-place. This is irreversible.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::path::PathBuf;
+    /// use nds::Rom;
+    ///
+    /// let path = PathBuf::from("foo.nds");
+    /// let rom = Rom::open(&path)?;
+    ///
+    /// rom.trim()?;
+    /// ```
+    pub fn trim(&mut self) -> Result<()> {
+        if self.is_trimmed()? {
+            return Err(Error::AlreadyTrimmed);
+        }
+        self.handle.seek(SeekFrom::Start(0))?;
+        let size = self.size()?;
+        self.handle.set_len(size)?;
+        Ok(())
     }
 
-    /// Returns `self`'s content size.
-    pub fn trimmed_size(&self) -> u64 {
-        self.trimmed_size
+    /// Size of the ROM file, i.e. virtual cart's capacity.
+    pub fn capacity(&self) -> Result<u64> {
+        Ok(self.handle.metadata()?.len())
+    }
+
+    /// Effective size of the game data in the ROM.
+    pub fn size(&mut self) -> Result<u64> {
+        if self.has_cert()? {
+            return Ok(u64::from(self.header.ntr_rom_size) + RSA_SIZE);
+        }
+
+        if self.header.is_ntr_only() {
+            Ok(self.header.ntr_rom_size.into())
+        } else {
+            Ok(self.header.ntr_twl_rom_size.into())
+        }
+    }
+
+    /// Returns whether `self` is already trimmed.
+    pub fn is_trimmed(&mut self) -> Result<bool> {
+        Ok(self.capacity()? <= self.size()?)
+    }
+
+    /// Returns whether `self` contains an RSA cert for Download Play.
+    ///
+    /// This is only relevant in certain NTR ROMs such as Mario Kart DS.
+    pub fn has_cert(&mut self) -> Result<bool> {
+        if !self.header.is_ntr_only() {
+            return Ok(false);
+        }
+        self.handle.seek(SeekFrom::Start(self.header.ntr_rom_size.into()))?;
+
+        // An EOF here only means the ROM is already trimmed and there's no cert.
+        let mut buf = vec![0; 2];
+        match self.handle.read_exact(&mut buf) {
+            Ok(()) => Ok(buf == RSA_MAGIC),
+            Err(e) => match e.kind() {
+                ErrorKind::UnexpectedEof => Ok(false),
+                _ => Err(e.into())
+            }
+        }
     }
 }

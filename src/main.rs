@@ -40,11 +40,25 @@ fn main() {
             }
         }
 
+        let capacity = match rom.capacity() {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("'{}': {}", src.display(), e);
+                continue;
+            }
+        };
+        let size = match rom.size() {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("'{}': {}", src.display(), e);
+                continue;
+            }
+        };
         println!(
             "'{}': size reduced from {} to {}",
             dest.display(),
-            rom.file_size(),
-            rom.trimmed_size()
+            capacity,
+            size
         );
     }
 }
