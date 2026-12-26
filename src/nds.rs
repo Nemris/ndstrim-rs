@@ -115,6 +115,12 @@ pub struct Rom {
 
     /// Handle to the open ROM file on disk.
     handle: File,
+
+    /// Physical ROM size on disk.
+    physical_size: u64,
+
+    /// Effective size of the ROM data.
+    logical_size: u64,
 }
 
 impl Rom {
@@ -131,13 +137,42 @@ impl Rom {
     /// ```
     pub fn open(path: &Path) -> Result<Self> {
         let mut handle = File::options().read(true).write(true).open(path)?;
+
         let header = {
             let mut buf = vec![0; mem::size_of::<NtrTwlHeader>()];
             handle.read_exact(&mut buf)?;
             NtrTwlHeader::from_bytes(&buf)?
         };
 
-        Ok(Self { header, handle })
+        let physical_size = handle.metadata()?.len();
+
+        let logical_size = if header.is_ntr_only() {
+            handle.seek(SeekFrom::Start(header.ntr_rom_size.into()))?;
+            let mut buf = [0; 2];
+            match handle.read_exact(&mut buf) {
+                Ok(()) => {
+                    if buf == RSA_MAGIC {
+                        Ok(u64::from(header.ntr_rom_size) + RSA_SIZE)
+                    } else {
+                        Ok(header.ntr_rom_size.into())
+                    }
+                }
+                Err(e) => match e.kind() {
+                    // EOF here just means the ROM was trimmed before.
+                    ErrorKind::UnexpectedEof => Ok(header.ntr_rom_size.into()),
+                    _ => Err(e.into()),
+                },
+            }
+        } else {
+            Ok::<u64, Error>(header.ntr_twl_rom_size.into())
+        }?;
+
+        Ok(Self {
+            header,
+            handle,
+            physical_size,
+            logical_size,
+        })
     }
 
     /// Copies `self` to `dest`, using a reflink if possible, and trims the result.
@@ -155,16 +190,15 @@ impl Rom {
     /// rom.trim_with_name(&dest)?;
     /// ```
     pub fn trim_with_name(&mut self, dest: &Path) -> Result<()> {
-        if self.is_trimmed()? {
+        if self.is_trimmed() {
             return Err(Error::AlreadyTrimmed);
         }
 
         // Copying the whole file first lets Rust try to use reflinks.
-        let size = self.size()?;
         self.handle.seek(SeekFrom::Start(0))?;
         let mut out = File::create(dest)?;
         io::copy(&mut self.handle, &mut out)?;
-        out.set_len(size)?;
+        out.set_len(self.logical_size)?;
         Ok(())
     }
 
@@ -182,55 +216,26 @@ impl Rom {
     /// rom.trim()?;
     /// ```
     pub fn trim(&mut self) -> Result<()> {
-        if self.is_trimmed()? {
+        if self.is_trimmed() {
             return Err(Error::AlreadyTrimmed);
         }
         self.handle.seek(SeekFrom::Start(0))?;
-        let size = self.size()?;
-        self.handle.set_len(size)?;
+        self.handle.set_len(self.logical_size)?;
         Ok(())
     }
 
-    /// Size of the ROM file, i.e. virtual cart's capacity.
-    pub fn capacity(&self) -> Result<u64> {
-        Ok(self.handle.metadata()?.len())
+    /// Size of the ROM file on disk, i.e. virtual cart's capacity.
+    pub fn physical_size(&self) -> u64 {
+        self.physical_size
     }
 
     /// Effective size of the game data in the ROM.
-    pub fn size(&mut self) -> Result<u64> {
-        if self.has_cert()? {
-            return Ok(u64::from(self.header.ntr_rom_size) + RSA_SIZE);
-        }
-
-        if self.header.is_ntr_only() {
-            Ok(self.header.ntr_rom_size.into())
-        } else {
-            Ok(self.header.ntr_twl_rom_size.into())
-        }
+    pub fn logical_size(&self) -> u64 {
+        self.logical_size
     }
 
     /// Returns whether `self` is already trimmed.
-    pub fn is_trimmed(&mut self) -> Result<bool> {
-        Ok(self.capacity()? <= self.size()?)
-    }
-
-    /// Returns whether `self` contains an RSA cert for Download Play.
-    ///
-    /// This is only relevant in certain NTR ROMs such as Mario Kart DS.
-    pub fn has_cert(&mut self) -> Result<bool> {
-        if !self.header.is_ntr_only() {
-            return Ok(false);
-        }
-        self.handle.seek(SeekFrom::Start(self.header.ntr_rom_size.into()))?;
-
-        // An EOF here only means the ROM is already trimmed and there's no cert.
-        let mut buf = [0; 2];
-        match self.handle.read_exact(&mut buf) {
-            Ok(()) => Ok(buf == RSA_MAGIC),
-            Err(e) => match e.kind() {
-                ErrorKind::UnexpectedEof => Ok(false),
-                _ => Err(e.into())
-            }
-        }
+    pub fn is_trimmed(&mut self) -> bool {
+        self.physical_size() <= self.logical_size()
     }
 }
